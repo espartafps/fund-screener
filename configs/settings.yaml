@@ -1,0 +1,75 @@
+# Fund Screener - Configurações
+# ================================
+
+data:
+  # Diretório para armazenamento dos dados
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  features_dir: "data/features"
+
+  # Período de coleta
+  start_year: 2020
+  end_year: 2026
+
+  # Filtros de fundos
+  min_pl: 10_000_000          # PL mínimo: R$ 10M
+  min_cotistas: 20             # Mínimo de cotistas
+  min_history_days: 252        # Mínimo 1 ano de histórico
+  exclude_exclusive: true      # Excluir fundos exclusivos
+  exclude_closed: true         # Excluir fundos fechados para captação
+
+cvm:
+  # URLs base dos dados da CVM
+  informe_diario_url: "https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/"
+  cadastro_url: "https://dados.cvm.gov.br/dados/FI/CAD/DADOS/"
+  composicao_url: "https://dados.cvm.gov.br/dados/FI/DOC/CDA/DADOS/"
+
+benchmarks:
+  # Códigos SGS do Banco Central
+  cdi_code: 12
+  selic_code: 432
+  ipca_code: 433
+
+features:
+  # Janelas de cálculo (dias úteis)
+  windows: [21, 63, 126, 252, 504]  # 1M, 3M, 6M, 12M, 24M
+
+  # Métricas de risco
+  var_confidence: [0.95, 0.99]
+  risk_free_rate: "cdi"
+
+clustering:
+  # Parâmetros HDBSCAN
+  min_cluster_size: 15
+  min_samples: 5
+  metric: "euclidean"
+
+  # Features para clusterização
+  cluster_features:
+    - "volatility_252d"
+    - "sharpe_252d"
+    - "max_drawdown"
+    - "skewness_252d"
+    - "kurtosis_252d"
+    - "beta_ibov"
+    - "autocorrelation_1d"
+    - "tail_ratio"
+
+scoring:
+  # Pesos do sistema de scoring (somam 1.0)
+  weights:
+    sharpe: 0.25
+    sortino: 0.15
+    max_drawdown: 0.15
+    consistency: 0.15      # % de meses positivos
+    recovery_time: 0.10
+    information_ratio: 0.10
+    tail_ratio: 0.10
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+  reload: true
+
+dashboard:
+  port: 8501
