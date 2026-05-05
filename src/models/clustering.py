@@ -80,6 +80,12 @@ def cluster_funds(
     X = features_df[available].copy()
     X = X.replace([np.inf, -np.inf], np.nan)
     X = X.fillna(X.median())
+    # Clipar outliers extremos: limita a ±10 IQR da mediana por coluna
+    for col in X.columns:
+        q1, q3 = X[col].quantile(0.25), X[col].quantile(0.75)
+        iqr = q3 - q1
+        if iqr > 0:
+            X[col] = X[col].clip(q1 - 10 * iqr, q3 + 10 * iqr)
 
     # Escalar com RobustScaler (resistente a outliers)
     scaler = RobustScaler()

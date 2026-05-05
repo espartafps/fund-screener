@@ -90,7 +90,14 @@ def _score_group(
     scaler = MinMaxScaler()
 
     for metric in metrics:
-        col = g[metric].replace([np.inf, -np.inf], np.nan).fillna(g[metric].median())
+        col = g[metric].replace([np.inf, -np.inf], np.nan)
+        median_val = col.median()
+        col = col.fillna(0.0 if pd.isna(median_val) else median_val)
+        # Clip extreme outliers (±10 IQR)
+        q1, q3 = col.quantile(0.25), col.quantile(0.75)
+        iqr = q3 - q1
+        if iqr > 0:
+            col = col.clip(q1 - 10 * iqr, q3 + 10 * iqr)
         values = col.values.reshape(-1, 1)
 
         if len(values) < 2:

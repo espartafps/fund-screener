@@ -70,13 +70,12 @@ class DataStore:
         - Exclui fundos exclusivos (opcional)
         - Apenas fundos em funcionamento
         """
-        # Fundos ativos no cadastro
-        active = cadastro[cadastro["situacao"] == "EM FUNCIONAMENTO NORMAL"]["cnpj"]
-        if exclude_exclusive:
-            non_exclusive = cadastro[cadastro["exclusivo"] != "S"]["cnpj"]
-            active = set(active) & set(non_exclusive)
+        # Fundos a excluir do cadastro (exclusivos)
+        excluded: set = set()
+        if exclude_exclusive and "exclusivo" in cadastro.columns:
+            excluded = set(cadastro[cadastro["exclusivo"] == "S"]["cnpj"])
 
-        # Estatísticas por fundo
+        # Estatísticas por fundo a partir do informe (fonte primária de elegibilidade)
         stats = (
             informe.groupby("cnpj")
             .agg(
@@ -90,7 +89,7 @@ class DataStore:
         )
 
         eligible = stats[
-            (stats["cnpj"].isin(active))
+            (~stats["cnpj"].isin(excluded))
             & (stats["pl_mean"] >= min_pl)
             & (stats["cotistas_mean"] >= min_cotistas)
             & (stats["n_days"] >= min_history_days)

@@ -24,13 +24,19 @@ _BASE = "https://dados.cvm.gov.br/dados/FI"
 
 URLS = {
     "informe_diario": f"{_BASE}/DOC/INF_DIARIO/DADOS/",
+    "informe_diario_hist": f"{_BASE}/DOC/INF_DIARIO/DADOS/HIST/",
     "cadastro": f"{_BASE}/CAD/DADOS/cad_fi.csv",
     "composicao": f"{_BASE}/DOC/CDA/DADOS/",
 }
 
-# Mapeamento dos meses para composição do nome de arquivo
-_INFORME_PATTERN = "inf_diario_fi_{yyyymm}.csv"
-_INFORME_ZIP_PATTERN = "inf_diario_fi_{yyyy}.zip"
+# Padrões de arquivo:
+# - Histórico (<=2020): ZIP anual em /HIST/ → inf_diario_fi_YYYY.zip
+# - Recente  (>=2021): ZIP mensal em /DADOS/ → inf_diario_fi_YYYYMM.zip
+_HIST_ZIP_PATTERN = "inf_diario_fi_{yyyy}.zip"
+_MONTHLY_ZIP_PATTERN = "inf_diario_fi_{yyyymm}.zip"
+
+# Ano de corte: até este ano, dados estão em /HIST/ como ZIP anual
+_HIST_CUTOFF_YEAR = 2020
 
 
 class CVMCollector:
@@ -49,7 +55,12 @@ class CVMCollector:
         start_year: int = 2020,
         end_year: int | None = None,
     ) -> Path:
-        """Baixa informes diários e salva como Parquet particionado por ano."""
+        """Baixa informes diários e salva como Parquet particionado por ano.
+
+        Lógica de URLs da CVM:
+        - Anos <= 2020: ZIP anual em /DADOS/HIST/inf_diario_fi_YYYY.zip
+        - Anos >= 2021: ZIPs mensais em /DADOS/inf_diario_fi_YYYYMM.zip
+        """
         if end_year is None:
             end_year = date.today().year
 
@@ -64,16 +75,17 @@ class CVMCollector:
 
             frames: list[pd.DataFrame] = []
 
-            # Anos completos vêm em ZIP
-            if year < date.today().year:
-                df = self._download_informe_zip(year)
+            if year <= _HIST_CUTOFF_YEAR:
+                # Dados históricos: ZIP anual em /HIST/
+                df = self._download_hist_zip(year)
                 if df is not None:
                     frames.append(df)
             else:
-                # Ano corrente: arquivos mensais
-                for month in tqdm(range(1, 13), desc=f"Informe {year}"):
+                # Dados recentes (2021+): ZIPs mensais em /DADOS/
+                max_month = date.today().month if year == date.today().year else 12
+                for month in tqdm(range(1, max_month + 1), desc=f"Informe {year}"):
                     yyyymm = f"{year}{month:02d}"
-                    df = self._download_informe_month(yyyymm)
+                    df = self._download_monthly_zip(yyyymm)
                     if df is not None:
                         frames.append(df)
 
@@ -87,9 +99,20 @@ class CVMCollector:
 
         return output_dir
 
-    def _download_informe_zip(self, year: int) -> pd.DataFrame | None:
-        """Baixa o ZIP do ano completo."""
-        url = URLS["informe_diario"] + _INFORME_ZIP_PATTERN.format(yyyy=year)
+    def _download_hist_zip(self, year: int) -> pd.DataFrame | None:
+        """Baixa ZIP anual do diretório /HIST/ (dados até 2020)."""
+        filename = _HIST_ZIP_PATTERN.format(yyyy=year)
+        url = URLS["informe_diario_hist"] + filename
+        return self._download_and_parse_zip(url)
+
+    def _download_monthly_zip(self, yyyymm: str) -> pd.DataFrame | None:
+        """Baixa ZIP mensal do diretório /DADOS/ (dados de 2021 em diante)."""
+        filename = _MONTHLY_ZIP_PATTERN.format(yyyymm=yyyymm)
+        url = URLS["informe_diario"] + filename
+        return self._download_and_parse_zip(url)
+
+    def _download_and_parse_zip(self, url: str) -> pd.DataFrame | None:
+        """Baixa um ZIP, extrai os CSVs e retorna DataFrame concatenado."""
         logger.info(f"Baixando {url}")
         try:
             resp = self._client.get(url)
@@ -99,22 +122,16 @@ class CVMCollector:
                 for name in zf.namelist():
                     if name.endswith(".csv"):
                         with zf.open(name) as f:
-                            df = pd.read_csv(f, sep=";", encoding="latin-1")
+                            df = pd.read_csv(
+                                f, sep=";", encoding="latin-1", low_memory=False
+                            )
                             frames.append(df)
                 return pd.concat(frames, ignore_index=True) if frames else None
         except httpx.HTTPStatusError as e:
             logger.error(f"Erro ao baixar {url}: {e}")
             return None
-
-    def _download_informe_month(self, yyyymm: str) -> pd.DataFrame | None:
-        """Baixa um CSV mensal individual."""
-        filename = _INFORME_PATTERN.format(yyyymm=yyyymm)
-        url = URLS["informe_diario"] + filename
-        try:
-            resp = self._client.get(url)
-            resp.raise_for_status()
-            return pd.read_csv(io.StringIO(resp.text), sep=";", encoding="latin-1")
-        except httpx.HTTPStatusError:
+        except zipfile.BadZipFile:
+            logger.error(f"Arquivo ZIP corrompido: {url}")
             return None
 
     @staticmethod
@@ -156,7 +173,7 @@ class CVMCollector:
         resp = self._client.get(URLS["cadastro"])
         resp.raise_for_status()
 
-        df = pd.read_csv(io.StringIO(resp.text), sep=";", encoding="latin-1")
+        df = pd.read_csv(io.StringIO(resp.text), sep=";", encoding="latin-1", low_memory=False)
         df = self._clean_cadastro(df)
         df.to_parquet(output_file, index=False, engine="pyarrow")
         logger.success(f"[OK] cadastro_fi.parquet — {len(df):,} fundos")
